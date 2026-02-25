@@ -40,46 +40,60 @@ class CricbuzzScraper:
                 continue
 
             # 1. Extract Match Title
-            title = link_tag.get('title', 'N/A')
+            title = link_tag.get('title', 'N/A').strip()
 
             # 2. Extract Team Names and Scores
-            team_rows = link_tag.find_all("div", class_="cb-ovr-flo") # Updated selector for team name container if needed, sticking to general structure
-            
-            # Re-checking structure based on common cricbuzz layout in carousel
-            # Usually strict structure: <div>...Team 1...</div> <div>...Team 2...</div>
-            # The previous scraper used specific classes. Let's try to be robust.
-            
-            scores_list = []
-            team_divs = link_tag.find_all("div", recursive=False) 
-            # The carousel item usually has a specific structure. 
-            # Let's stick to the previous logic but improve safety.
-            
-            team_rows = link_tag.select(".cb-hmscg-tm-nm") # Try to find team names if possible, or fallback to the previous logic
-            
-            # Let's use the layout from the previous scraper which seemed to work: 
-            # inner divs with class "flex items-center gap-4 justify-between" (Tailwind classes? The user's scraper had these. 
-            # If the site changed, the old scraper wouldn't work. I will assume the user's scraper selectors were correct or close enough, 
-            # Cricbuzz rows usually have the team name in one span and score in another
-            team_rows = link_tag.find_all("div", class_="flex items-center gap-4 justify-between")
+            team_rows = []
+            for div in link_tag.find_all("div"):
+                classes = div.get("class", [])
+                if "gap-4" in classes and "justify-between" in classes:
+                    team_rows.append(div)
             
             scores_list = []
             
             for row in team_rows:
-                team_span = row.find("span", class_="whitespace-nowrap")
-                team_name = team_span.text.strip() if team_span else "Unknown"
-
-                score_span = row.find("span", class_="font-medium") or row.find("span", class_="wb:font-semibold")
-                score_text = score_span.text.strip() if score_span else "Yet to bat"
+                team_name = "Unknown"
+                score_text = "Yet to bat"
                 
+                # Fetch team name
+                team_div = None
+                for div in row.find_all("div"):
+                    if "gap-2" in div.get("class", []):
+                        team_div = div
+                        break
+                        
+                if team_div:
+                    for span in team_div.find_all("span"):
+                        classes = span.get("class", [])
+                        if "truncate" in classes and "max-w-[100%]" in classes:
+                            team_name = span.text.strip()
+                            break
+                
+                # Fetch score
+                for span in row.find_all("span"):
+                    classes = span.get("class", [])
+                    if ("font-medium" in classes or "wb:font-semibold" in classes) and "truncate" in classes and "w-1/2" in classes:
+                        score_text = span.text.strip() or "Yet to bat"
+                        break
+                        
                 scores_list.append(Score(team=team_name, score=score_text))
 
             # 3. Extract Status
-            status_tag = link_tag.find("span", class_="text-cbLive") or link_tag.find("span", class_="text-cbPreview")
-            status = status_tag.text.strip() if status_tag else "N/A"
+            status = "N/A"
+            is_live = False
             
-            # Usually "Live" status/color indicates it. 
-            # The class `text-cbLive` strongly implies live.
-            is_live = bool(link_tag.find("span", class_="text-cbLive"))
+            for span in link_tag.find_all("span"):
+                classes = span.get("class", [])
+                if "text-cbLive" in classes:
+                    status = span.text.strip()
+                    is_live = True
+                    break
+                elif "text-cbComplete" in classes or "text-cbPreview" in classes:
+                    status = span.text.strip()
+                    break
+                    
+            if not status or status == " ":
+                status = "N/A"
 
             match_data.append(Match(
                 match=title,
@@ -100,4 +114,4 @@ scraper = CricbuzzScraper()
 async def get_live_scores_async() -> List[dict]:
     """Helper function to maintain partial compatibility or simple usage"""
     matches = await scraper.get_live_scores()
-    return [match.model_dump() for match in matches]
+    return [match.dict() for match in matches]
